@@ -1,0 +1,7 @@
+# The exe is built by GitHub Actions and published under Releases, never committed.
+*.exe
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc

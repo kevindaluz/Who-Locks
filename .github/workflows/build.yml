@@ -1,0 +1,67 @@
+# Builds Who-Locks.exe from who_locks.py on GitHub's own Windows machine.
+# Every push and pull request gets a test build. Pushing a tag like v1.0.0
+# also publishes a release with the exe, its SHA-256, and a signed build
+# provenance attestation tying the exe to this exact source commit.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Smoke test the script
+        shell: pwsh
+        run: |
+          python who_locks.py --help
+          $probe = Join-Path $env:RUNNER_TEMP "who-locks-probe.txt"
+          Set-Content $probe "nobody has this open"
+          python who_locks.py $probe
+          if ($LASTEXITCODE -ne 0) { throw "expected exit 0 for an unlocked file" }
+
+      - name: Build the exe
+        shell: pwsh
+        run: |
+          python -m pip install pyinstaller==6.22.3
+          python -m PyInstaller --onefile --windowed --name Who-Locks who_locks.py
+          $hash = (Get-FileHash dist/Who-Locks.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Who-Locks.exe" | Set-Content dist/Who-Locks.exe.sha256
+          Get-Content dist/Who-Locks.exe.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Who-Locks
+          path: |
+            dist/Who-Locks.exe
+            dist/Who-Locks.exe.sha256
+
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/Who-Locks.exe
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/Who-Locks.exe dist/Who-Locks.exe.sha256 --title $env:GITHUB_REF_NAME --generate-notes
